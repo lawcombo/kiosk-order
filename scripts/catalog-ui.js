@@ -9,6 +9,10 @@ function currentCatalog(){return state.catalogSnapshot||catalog}
 function modelInfo(type=state.type,number=state.model,data=currentCatalog()){return data.models.find(m=>m.type===type&&m.number===number)}
 function activeCatalog(input){
  const data=validateCatalog(input);
+ // New orders add the Darwin reader as a regular option. Saved orders use their original catalog snapshot.
+ data.options=data.options.map(option=>option.id==='passport'&&option.replacement
+  ?{...option,replacement:false,hint:'',name:option.name==='여권인식기 교체 (다윈)'?'여권인식기 (다윈)':option.name}
+  :option);
  if(data.schemaVersion===2)return data;
  const models=data.models.filter(model=>model.number>=3).map(model=>{
   const number=model.number-2;

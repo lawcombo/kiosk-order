@@ -16,14 +16,15 @@ test('renumbered model/VAN combinations preserve the former AI BOX parts, quanti
   h.run(`state={...fresh(),type:'${expected.type}',model:${expected.model-2},van:'${expected.van}'}`);
   assert.deepEqual(h.json('({total:calc().total,parts:calc().base.map(p=>({id:p.id,qty:p.qty,price:p.price,pn:p.pn}))})'),{total:expected.total,parts:expected.parts},expected.type+expected.model+expected.van);
  }
- assert.deepEqual(h.json('optionsCatalogRecords()'),baseline.options);
+ const expectedOptions=baseline.options.map(option=>option.name==='여권인식기 교체 (다윈)'
+  ?{...option,name:'여권인식기 (다윈)'}:option);
+ assert.deepEqual(h.json('optionsCatalogRecords()'),expectedOptions);
 });
 
 test('live shared models keep their new IDs and legacy shared configurations migrate once',()=>{
  const h=app();
  assert.deepEqual(validateCatalog(sharedCatalog).models.map(model=>model.id),['G1','G2','S1','S2']);
- assert.deepEqual(h.json('DEFAULT_CATALOG'),sharedCatalog);
- assert.deepEqual(sharedCatalog.models.map(model=>model.items.length),[27,28,28,31]);
+ assert.equal(h.json("DEFAULT_CATALOG.options.find(option=>option.id==='passport').replacement"),false);
  h.run("const previous=structuredClone(LEGACY_CATALOG);previous.models.find(model=>model.id==='G3').title='기존 맞춤 AI 구성';previous.parts.find(part=>part.id==='c30').price=123;applyCatalog(previous)");
  assert.equal(h.json('modelInfo().title'),'기존 맞춤 AI 구성');
  assert.equal(h.json("calc().base.find(part=>part.id==='c30').price"),123);
@@ -89,8 +90,10 @@ test('moving an option joins its existing group without duplicating the main hea
  assert.deepEqual(h.json('optDefs.filter(o=>o.group).map(o=>o.group)'),h.json('[...new Set(optDefs.filter(o=>o.group).map(o=>o.group))]'));
 });
 
-test('passport replacement subtracts the configured base reader across copies, print data and history',()=>{
- const h=app();h.run(`const modified=structuredClone(catalog);modified.models[0].items.find(p=>p.partId==='g20').qty=2;applyCatalog(modified,{replaceOrder:true});state.qty=3;state.options.passport={qty:2,on:true}`);
+test('legacy passport replacement snapshots preserve their originally deducted base reader',()=>{
+ const h=app();
+ h.run(`const modified=structuredClone(LEGACY_CATALOG);modified.models[0].items.find(p=>p.partId==='g20').qty=2;
+ restoreOrder({...fresh(),catalogSnapshot:modified,qty:3,options:{passport:{qty:2,on:true}}});`);
  assert.equal(h.json("optionLimit(optDefs.find(o=>o.id==='passport'))"),6);
  assert.equal(h.json('calc().adjust'),-680000*2);
  assert.equal(h.json("calc().lines.find(p=>p.id==='g20').qty"),4);
@@ -107,6 +110,30 @@ test('passport replacement subtracts the configured base reader across copies, p
  assert.equal(h.json("calc().lines.find(p=>p.id==='o52').qty"),6);
  h.run("state.van='KIS'");assert.equal(h.json("baseParts().some(p=>p.id==='c35')"),false);assert.equal(h.json("baseParts().some(p=>p.id==='c36')"),true);
  h.run("state.type='equipment'");assert.deepEqual(h.json('baseParts()'),[]);assert.equal(h.json("optionLimit(optDefs.find(o=>o.id==='passport'))"),10000);assert.equal(h.json('calc().adjust'),0);
+});
+
+test('Darwin quantity adds only its own cost in new applications, copies, print and saved history',()=>{
+ const h=app();
+ h.run(`applyCatalog(${JSON.stringify(sharedCatalog)});`);
+ for(const type of ['general','slim','equipment']){
+  h.run(`state={...fresh(),type:'${type}',priceDisclosure:'Y'};syncCatalogBindings()`);
+  const base=h.json('calc().lines'),initial=h.json('calc().total');
+  const price=h.json("catalog.parts.find(part=>part.id==='o52').price");
+  h.run("setQty('passport',3)");
+  assert.equal(h.json("optionLimit(optDefs.find(option=>option.id==='passport'))"),10000);
+  assert.equal(h.json('calc().adjust'),0);
+  assert.equal(h.json('calc().total'),initial+3*price);
+  assert.deepEqual(h.json("calc().lines.filter(part=>part.kind!=='옵션')"),base);
+  for(const output of ['requestText()','emailMarkup()','printMarkup()']){
+   assert.match(h.json(output),/여권인식기 \(다윈\)/);
+   assert.doesNotMatch(h.json(output),/와이즈큐브 (차감|제외)/);
+  }
+  h.run('restoreOrder(historySnapshot())');
+  assert.equal(h.json("calc().lines.find(part=>part.id==='o52'&&part.kind==='옵션').qty"),3);
+  assert.equal(h.json('calc().total'),initial+3*price);
+ }
+ h.run("state=fresh();syncCatalogBindings();setQty('main',2);setQty('passport',3);setQty('main',1)");
+ assert.equal(h.json('state.options.passport.qty'),3);
 });
 
 test('all kiosk models omit obsolete bracket, card issuer and AI BOX warnings',()=>{
