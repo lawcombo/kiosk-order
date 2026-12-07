@@ -1,16 +1,28 @@
 // Embedded in index.html so the order page remains self-contained.
-const DEFAULT_CATALOG=JSON.parse(document.getElementById('catalogData').textContent);
+const LEGACY_CATALOG=JSON.parse(document.getElementById('catalogData').textContent);
+const DEFAULT_CATALOG=JSON.parse(document.getElementById('activeCatalogData').textContent);
 let catalog=structuredClone(DEFAULT_CATALOG);
 let catalogLoadSequence=0;
 let catalogLoadError='';
 const manager={draft:null,revision:null,loaded:false,loading:false,saving:false,dirty:false,tab:'models',model:'G1',requiredType:'general',optionGroup:'',groups:[],sequence:0};
 function currentCatalog(){return state.catalogSnapshot||catalog}
-function modelInfo(type=state.type,number=state.model){return currentCatalog().models.find(m=>m.type===type&&m.number===number)}
-function modelSummary(type=state.type,number=state.model){
- const m=modelInfo(type,number),original=DEFAULT_CATALOG.models.find(x=>x.id===m.id);
+function modelInfo(type=state.type,number=state.model,data=currentCatalog()){return data.models.find(m=>m.type===type&&m.number===number)}
+function activeCatalog(input){
+ const data=validateCatalog(input);
+ if(data.schemaVersion===2)return data;
+ const models=data.models.filter(model=>model.number>=3).map(model=>{
+  const number=model.number-2;
+  return {...model,number,id:model.id[0]+number};
+ });
+ return {...data,schemaVersion:2,models};
+}
+function modelSummary(type=state.type,number=state.model,data=currentCatalog()){
+ const m=modelInfo(type,number,data);
+ const defaults=data.schemaVersion===1?LEGACY_CATALOG:DEFAULT_CATALOG;
+ const original=defaults.models.find(model=>model.id===m.id);
  if(m.description&&m.description!==original.description)return m.description;
- if(JSON.stringify(m.items)===JSON.stringify(original.items)&&m.items.every(row=>currentCatalog().parts.find(p=>p.id===row.partId)?.name===DEFAULT_CATALOG.parts.find(p=>p.id===row.partId)?.name))return m.description;
- const names=m.items.filter(row=>row.van==='ALL'&&row.section!=='fixed').map(row=>currentCatalog().parts.find(p=>p.id===row.partId)?.name).filter(Boolean);
+ if(JSON.stringify(m.items)===JSON.stringify(original.items)&&m.items.every(row=>data.parts.find(p=>p.id===row.partId)?.name===defaults.parts.find(p=>p.id===row.partId)?.name))return m.description;
+ const names=m.items.filter(row=>row.van==='ALL'&&row.section!=='fixed').map(row=>data.parts.find(p=>p.id===row.partId)?.name).filter(Boolean);
  return names.length?names.slice(0,3).join(' · ')+(names.length>3?' 외 '+(names.length-3)+'종':''):'등록된 기본 품목 '+m.items.filter(row=>row.van==='ALL').length+'종';
 }
 function syncCatalogBindings(){
@@ -21,14 +33,23 @@ function syncCatalogBindings(){
 function replacementPartId(type=state.type,number=state.model){return type==='equipment'?null:modelInfo(type,number)?.replacementBaseId||null}
 function replacementQuantity(){const key=replacementPartId();return key?(baseParts().find(p=>p.id===key)?.qty||0)*state.qty:0}
 function applyCatalog(data,{replaceOrder=false}={}){
- catalog=validateCatalog(data);
+ catalog=activeCatalog(data);
  catalogLoadError='';
- if(replaceOrder){delete state.catalogSnapshot;state.overrides={};state.pn={}}
+ if(replaceOrder){
+  if(state.catalogSnapshot?.schemaVersion===1){state.model=1;state.excludedParts={}}
+  delete state.catalogSnapshot;state.overrides={};state.pn={}
+ }
  syncCatalogBindings();render();$('printArea').innerHTML='';$('previewPaper').innerHTML='';$('catalogPaper').innerHTML='';$('optionsCatalogPaper').innerHTML='';
 }
 async function catalogRequest(options={}){return historyRequest('',{...options,catalog:true})}
 async function loadInitialCatalog(){const sequence=++catalogLoadSequence;try{const result=await catalogRequest();if(sequence===catalogLoadSequence&&result.catalog)applyCatalog(result.catalog)}catch{if(sequence===catalogLoadSequence){catalogLoadError='공유 부품 설정을 불러오지 못해 기본 구성을 표시합니다. 관리자 연결을 확인해주세요.';render()}}}
-function restoreOrder(data){state=normalize(data);state.catalogSnapshot=validateCatalog(state.catalogSnapshot||DEFAULT_CATALOG);syncCatalogBindings()}
+function restoreOrder(data){
+ const order=normalize(data);
+ order.catalogSnapshot=validateCatalog(order.catalogSnapshot||LEGACY_CATALOG);
+ if(order.type!=='equipment'&&!order.catalogSnapshot.models.some(model=>model.type===order.type&&model.number===order.model))order.model=1;
+ state=order;
+ syncCatalogBindings();
+}
 function requiredPartIds(data,type){
  const models=data.models.filter(m=>m.type===type);if(!models.length)return new Set();
  return new Set(models[0].items.filter(row=>row.section==='fixed'&&row.van==='ALL'&&models.every(m=>m.items.some(item=>item.partId===row.partId&&item.section==='fixed'&&item.van==='ALL'))).map(row=>row.partId));
@@ -68,7 +89,7 @@ async function reloadCatalog(ask=true){
  const sequence=++manager.sequence;manager.loading=true;renderManagerFooter();managerMessage('저장된 필수항목과 모델 구성을 불러오는 중입니다.');
  try{
   const result=await catalogRequest();if(sequence!==manager.sequence)return;
-  const data=validateCatalog(result.catalog||DEFAULT_CATALOG);
+  const data=activeCatalog(result.catalog||DEFAULT_CATALOG);
   manager.draft=structuredClone(data);manager.revision=result.revision;manager.loaded=true;manager.dirty=false;syncManagerGroups(manager.draft);
   applyCatalog(data);managerMessage('저장된 설정입니다. 수정 후 저장하면 모든 사용자에게 적용됩니다.');renderManager();
  }catch(error){if(sequence===manager.sequence){manager.loaded=false;if(!manager.draft)$('managerContent').innerHTML='<div class="manager-empty">설정을 불러오지 못했습니다. 아래 안내를 확인한 뒤 다시 불러오기를 눌러주세요.</div>';managerMessage('설정을 불러오지 못했습니다. '+error.message,true)}}
@@ -77,7 +98,7 @@ async function reloadCatalog(ask=true){
 async function saveCatalog(){
  if(!manager.loaded||manager.loading||manager.saving||!manager.dirty)return;
  let draft;try{draft=validateCatalog(manager.draft)}catch(error){managerMessage(error.message,true);return}
- if(!confirm(`필수항목 ${requiredCount(draft)}개, 모델 8개, 추가 옵션 ${draft.options.length}개의 설정을 저장할까요?\n메인 화면과 보고서에 함께 적용됩니다.`))return;
+ if(!confirm(`필수항목 ${requiredCount(draft)}개, 모델 ${draft.models.length}개, 추가 옵션 ${draft.options.length}개의 설정을 저장할까요?\n메인 화면과 보고서에 함께 적용됩니다.`))return;
  manager.saving=true;renderManagerFooter();managerMessage('변경한 설정을 저장하는 중입니다.');
  try{
   const result=await catalogRequest({method:'PUT',body:JSON.stringify({schemaVersion:1,revision:manager.revision,catalog:draft})});
@@ -91,9 +112,9 @@ function managerSelect(values,value,attrs){return `<select ${attrs}>${values.map
 function renderManager(){
  if(!manager.draft){$('managerTools').innerHTML='';$('managerContent').innerHTML='<div class="manager-empty">저장된 설정을 연결하고 있습니다.</div>';renderManagerFooter();return}
  const data=manager.draft;
- document.querySelectorAll('[data-manager-count]').forEach(el=>{const key=el.dataset.managerCount;el.textContent=key==='required'?requiredCount(data):key==='models'?8:data.options.length});
+ document.querySelectorAll('[data-manager-count]').forEach(el=>{const key=el.dataset.managerCount;el.textContent=key==='required'?requiredCount(data):key==='models'?data.models.length:data.options.length});
  if(manager.tab==='required'){
-  $('managerTools').innerHTML=`<div><b>필수항목</b><small>일반형·슬림형 모든 모델에 공통으로 들어가는 품목입니다. 여기서 수정하면 해당 타입의 4개 모델에 함께 적용됩니다.</small></div><div class="manager-type-tabs"><button class="btn ${manager.requiredType==='general'?'primary':''}" data-click="selectRequiredType('general')">일반형 필수항목</button><button class="btn ${manager.requiredType==='slim'?'primary':''}" data-click="selectRequiredType('slim')">슬림형 필수항목</button><button class="btn manager-add-button" data-click="addRequiredPart()">+ 필수항목 추가</button></div>`;
+  $('managerTools').innerHTML=`<div><b>필수항목</b><small>일반형·슬림형 모든 모델에 공통으로 들어가는 품목입니다. 여기서 수정하면 해당 타입의 모든 모델에 함께 적용됩니다.</small></div><div class="manager-type-tabs"><button class="btn ${manager.requiredType==='general'?'primary':''}" data-click="selectRequiredType('general')">일반형 필수항목</button><button class="btn ${manager.requiredType==='slim'?'primary':''}" data-click="selectRequiredType('slim')">슬림형 필수항목</button><button class="btn manager-add-button" data-click="addRequiredPart()">+ 필수항목 추가</button></div>`;
   renderManagerRequired();
  }else if(manager.tab==='models'){
   $('managerTools').innerHTML=`<div><b>모델 구성</b><small>타입별 필수항목은 자동으로 포함됩니다. 아래에서 추가 옵션에 등록한 부품만 모델별로 선택하세요.</small></div><div class="manager-model-tabs">${data.models.map(m=>`<button class="btn ${manager.model===m.id?'primary':''}" data-click="selectManagerModel('${m.id}')">${m.id} <small>${categoryName(m.type)}</small></button>`).join('')}</div>`;

@@ -55,8 +55,10 @@ export function validateCatalog(input, fail = message => { throw new Error(messa
     return value.trim();
   };
   const number = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
-  if (!obj(input) || input.schemaVersion !== 1 || !Array.isArray(input.parts) || input.parts.length < 1 || input.parts.length > 200 ||
-      !Array.isArray(input.models) || input.models.length !== 8 || !Array.isArray(input.options) || input.options.length > 100) fail('부품·모델 설정 형식이 올바르지 않습니다.');
+  if (!obj(input) || ![1, 2].includes(input.schemaVersion) || !Array.isArray(input.parts) || input.parts.length < 1 || input.parts.length > 200 ||
+      !Array.isArray(input.models) || !Array.isArray(input.options) || input.options.length > 100) fail('부품·모델 설정 형식이 올바르지 않습니다.');
+  const modelsPerType = input.schemaVersion === 1 ? 4 : 2;
+  if (input.models.length !== modelsPerType * 2) fail('부품·모델 설정 형식이 올바르지 않습니다.');
   const partIds = new Set();
   const parts = input.parts.map(p => {
     if (!obj(p) || !id(p.id) || partIds.has(p.id) || !['general', 'slim', 'common'].includes(p.category)) fail('부품 번호나 구분이 올바르지 않습니다.');
@@ -68,7 +70,7 @@ export function validateCatalog(input, fail = message => { throw new Error(messa
   });
   const modelIds = new Set();
   const models = input.models.map(m => {
-    if (!obj(m) || !['general', 'slim'].includes(m.type) || !number(m.number, 1, 4) || m.id !== (m.type === 'general' ? 'G' : 'S') + m.number || modelIds.has(m.id) || !Array.isArray(m.items) || m.items.length > 200) fail('8개 모델의 구성 설정이 올바르지 않습니다.');
+    if (!obj(m) || !['general', 'slim'].includes(m.type) || !number(m.number, 1, modelsPerType) || m.id !== (m.type === 'general' ? 'G' : 'S') + m.number || modelIds.has(m.id) || !Array.isArray(m.items) || m.items.length > 200) fail('모델의 번호와 구성 설정을 확인해주세요.');
     modelIds.add(m.id);
     const used = new Set();
     const items = m.items.map(row => {
@@ -90,7 +92,7 @@ export function validateCatalog(input, fail = message => { throw new Error(messa
     optionIds.add(o.id);
     return { id: o.id, name, ids: [...o.ids], group: text(o.group, 80) || '추가 장비', unit: text(o.unit, 20) || '개', defaultQty: o.defaultQty, hint: text(o.hint, 300), replacement: o.replacement === true };
   });
-  return { schemaVersion: 1, parts, models, options };
+  return { schemaVersion: input.schemaVersion, parts, models, options };
 }
 
 // Only application data can be saved; clients cannot choose repository paths or commits.
@@ -145,6 +147,9 @@ export function validateState(input) {
     return [key, fields];
   }));
   const catalogSnapshot = input.catalogSnapshot ? validateCatalog(input.catalogSnapshot, message => { throw new ApiError(400, message); }) : undefined;
+  if (catalogSnapshot && input.type !== 'equipment' && !catalogSnapshot.models.some(model => model.type === input.type && model.number === input.model)) {
+    throw new ApiError(400, '신청 모델이 저장할 부품·모델 구성에 없습니다.');
+  }
   return { type: input.type, model: input.model, qty: input.qty, van: input.van, priceDisclosure: input.priceDisclosure === 'Y' ? 'Y' : 'N', optionQtyVersion: 2, info, infoEmphasis, excludedParts, options, overrides, pn: {}, showCost: false, showFixed: false, ...(catalogSnapshot ? { catalogSnapshot } : {}) };
 }
 
@@ -234,6 +239,9 @@ export function createHistoryHandler({ fetch: upstreamFetch = (input, init) => g
         if (!object(body) || body.schemaVersion !== 1 || !Object.hasOwn(body, 'revision')) throw new ApiError(400, '설정 저장 형식이 올바르지 않습니다.');
         if (body.revision !== (file?.sha || null)) throw new ApiError(409, '다른 사용자가 설정을 변경했습니다. 변경 내용을 확인한 후 새로 불러와주세요.');
         const catalog = validateCatalog(body.catalog, message => { throw new ApiError(400, message); });
+        if (current?.schemaVersion === 2 && catalog.schemaVersion !== 2) {
+          throw new ApiError(400, '이전 모델 구성입니다. 페이지를 새로고침한 후 다시 저장해주세요.');
+        }
         const serialized = JSON.stringify(catalog) + '\n';
         if (new TextEncoder().encode(serialized).byteLength > MAX_BYTES) throw new ApiError(413, '부품 설정의 용량이 너무 큽니다.');
         const result = await github('/contents/parts.json', { method: 'PUT', body: JSON.stringify({ message: 'Update kiosk parts and model configuration [skip ci]', branch, content: encode(serialized), ...(file ? { sha: file.sha } : {}) }) });

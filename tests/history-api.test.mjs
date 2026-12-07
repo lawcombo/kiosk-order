@@ -6,7 +6,8 @@ import { createHistoryHandler } from '../history-api/worker.mjs';
 const origin = 'https://lawcombo.github.io';
 const env = { GITHUB_TOKEN: 'github_pat_TestTokenNotARealSecret', ALLOWED_ORIGINS: origin };
 const emptyList = { items: [], page: 1, pageSize: 10, total: 0, totalPages: 1, canDelete: true, nextCursor: null };
-const defaultCatalog = () => JSON.parse(readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/id="catalogData">([\s\S]*?)<\/script>/)[1]);
+const defaultCatalog = () => JSON.parse(readFileSync(new URL('../parts.json', import.meta.url), 'utf8'));
+const legacyCatalog = () => JSON.parse(readFileSync(new URL('../index.html', import.meta.url), 'utf8').match(/id="catalogData">([\s\S]*?)<\/script>/)[1]);
 const validState = () => ({ type: 'equipment', model: 1, qty: 1, van: 'NICE', priceDisclosure: 'Y', options: { ptz: { qty: 2, on: true } }, info: { site: '동해 숙박 <시험>', date: '2026-10-23', install: '2026-11-01', installTime: '14:30', notes: '안내 사항\n둘째 줄' }, infoEmphasis: { site: true, notes: true }, excludedParts: { 'general|1|NICE': ['g8', 'c28'] }, overrides: { g26: { price: 132000, pn: 'KI00672', name: 'PTZ 카메라', spec: '당시 사양' } } });
 
 export function mockGithub() {
@@ -325,8 +326,8 @@ test('catalog is created and fully replaced independently from saved history', a
   assert.equal(response.status, 200);
   const first = await response.json();
   assert.ok(first.revision);
-  assert.equal(first.catalog.parts.length, 73);
-  assert.equal(first.catalog.models.length, 8);
+  assert.equal(first.catalog.parts.length, catalog.parts.length);
+  assert.deepEqual(first.catalog.models.map(model => model.id), ['G1', 'G2', 'S1', 'S2']);
   await mock.request('', 'POST', { schemaVersion: 1, state: validState() });
   const history = mock.files.get('history.json');
   first.catalog.parts[0].name = '변경된 함체'; first.catalog.parts[0].price = 0; first.catalog.parts[0].pn = '';
@@ -348,6 +349,22 @@ test('stale catalog revisions never overwrite another editor’s configuration',
   const before = mock.files.get('parts.json');
   assert.equal((await mock.catalogRequest('PUT', { schemaVersion: 1, revision: first.revision, catalog: first.catalog })).status, 409);
   assert.equal(mock.files.get('parts.json'), before);
+});
+
+test('the Worker accepts both saved history formats and prevents a catalog downgrade', async () => {
+  const mock = mockGithub(), previous = legacyCatalog(), catalog = defaultCatalog();
+  const legacy = await (await mock.catalogRequest('PUT', { schemaVersion: 1, revision: null, catalog: previous })).json();
+  const current = await (await mock.catalogRequest('PUT', { schemaVersion: 1, revision: legacy.revision, catalog })).json();
+  const downgrade = await mock.catalogRequest('PUT', { schemaVersion: 1, revision: current.revision, catalog: previous });
+  assert.equal(downgrade.status, 400);
+  for (const [snapshot, model] of [[previous, 4], [catalog, 2]]) {
+    const response = await mock.request('', 'POST', { schemaVersion: 1, state: { ...validState(), type: 'slim', model, catalogSnapshot: snapshot } });
+    assert.equal(response.status, 201);
+    const saved = await response.json();
+    const { state } = await (await mock.request('/' + saved.id)).json();
+    assert.equal(state.model, model);
+    assert.deepEqual(state.catalogSnapshot.models.map(entry => entry.id), snapshot.models.map(entry => entry.id));
+  }
 });
 
 test('catalog rejects invalid references, duplicate parts, missing models and invalid quantities', async () => {

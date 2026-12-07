@@ -5,12 +5,31 @@ import {appHarness} from './app-harness.mjs';
 import {validateCatalog} from '../history-api/worker.mjs';
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const baseline=JSON.parse(fs.readFileSync(new URL('./fixtures/default-models.json',import.meta.url),'utf8'));
+const sharedCatalog=JSON.parse(fs.readFileSync(new URL('../parts.json',import.meta.url),'utf8'));
 const app=()=>appHarness(html);
 
-test('all 24 original model/VAN combinations preserve parts, quantities, prices and totals',()=>{
+test('renumbered model/VAN combinations preserve the former AI BOX parts, quantities, prices and totals',()=>{
  const h=app();
- for(const expected of baseline.models){h.run(`state={...fresh(),type:'${expected.type}',model:${expected.model},van:'${expected.van}'}`);assert.deepEqual(h.json('({total:calc().total,parts:calc().base.map(p=>({id:p.id,qty:p.qty,price:p.price,pn:p.pn}))})'),{total:expected.total,parts:expected.parts},expected.type+expected.model+expected.van)}
+ assert.deepEqual(h.json('catalog.models.map(model=>model.id)'),['G1','G2','S1','S2']);
+ h.run('applyCatalog(LEGACY_CATALOG)');
+ for(const expected of baseline.models.filter(model=>model.model>=3)){
+  h.run(`state={...fresh(),type:'${expected.type}',model:${expected.model-2},van:'${expected.van}'}`);
+  assert.deepEqual(h.json('({total:calc().total,parts:calc().base.map(p=>({id:p.id,qty:p.qty,price:p.price,pn:p.pn}))})'),{total:expected.total,parts:expected.parts},expected.type+expected.model+expected.van);
+ }
  assert.deepEqual(h.json('optionsCatalogRecords()'),baseline.options);
+});
+
+test('live shared models keep their new IDs and legacy shared configurations migrate once',()=>{
+ const h=app();
+ assert.deepEqual(validateCatalog(sharedCatalog).models.map(model=>model.id),['G1','G2','S1','S2']);
+ assert.deepEqual(h.json('DEFAULT_CATALOG'),sharedCatalog);
+ assert.deepEqual(sharedCatalog.models.map(model=>model.items.length),[27,28,28,31]);
+ h.run("const previous=structuredClone(LEGACY_CATALOG);previous.models.find(model=>model.id==='G3').title='기존 맞춤 AI 구성';previous.parts.find(part=>part.id==='c30').price=123;applyCatalog(previous)");
+ assert.equal(h.json('modelInfo().title'),'기존 맞춤 AI 구성');
+ assert.equal(h.json("calc().base.find(part=>part.id==='c30').price"),123);
+ assert.deepEqual(h.json('activeCatalog(catalog)'),h.json('catalog'));
+ h.run(`applyCatalog(${JSON.stringify(sharedCatalog)})`);
+ assert.deepEqual(h.json('catalog'),validateCatalog(sharedCatalog));
 });
 
 test('the embedded editor and validator match their maintained sources',()=>{
@@ -22,7 +41,8 @@ test('the embedded editor and validator match their maintained sources',()=>{
 test('a model change updates calculation, request copies, print markup and both catalogs',()=>{
  const h=app();
  h.run(`const changed=structuredClone(catalog);changed.parts.push({id:'p_custom',category:'common',name:'새 시험 장치',pn:'TEST-PN',spec:'시험',price:1234});changed.models[0].items.push({partId:'p_custom',qty:3,section:'model',van:'ALL'});changed.options.push({id:'customOption',name:'새 시험 장치',ids:['p_custom'],group:'추가 장비',unit:'개',defaultQty:1,replacement:false});applyCatalog(changed,{replaceOrder:true});state.type='general';state.model=1;state.qty=2;state.priceDisclosure='Y';state.options.customOption={qty:4,on:true};`);
- assert.equal(h.json('calc().total'),baseline.models[0].total*2+1234*10);
+ const originalG1=h.json('cost(baseParts("general",1,"NICE",DEFAULT_CATALOG))');
+ assert.equal(h.json('calc().total'),originalG1*2+1234*10);
  assert.ok(h.json('requestText()').includes('새 시험 장치'));
  assert.ok(h.json('requestMarkup()').includes('TEST-PN'));
  assert.ok(h.json('emailMarkup()').includes('TEST-PN'));
@@ -92,7 +112,7 @@ test('passport replacement subtracts the configured base reader across copies, p
 test('all kiosk models omit obsolete bracket, card issuer and AI BOX warnings',()=>{
  const h=app();
  const obsolete=['슬림형 브라켓은 잠정단가 적용','카드발행기: 도어락 연동·장착 부속 확인','AI BOX의 녹화·저장·조회 구성 확인'];
- for(const type of ['general','slim'])for(const model of [1,2,3,4]){h.run(`state.type='${type}';state.model=${model}`);const messages=h.json('warnings(calc())');for(const message of obsolete)assert.ok(!messages.includes(message),type+model+' still shows '+message)}
+ for(const type of ['general','slim'])for(const model of [1,2]){h.run(`state.type='${type}';state.model=${model}`);const messages=h.json('warnings(calc())');for(const message of obsolete)assert.ok(!messages.includes(message),type+model+' still shows '+message)}
 });
 
 test('model cost breakdown always shows fixed parts, their subtotal and model equipment sections',()=>{
@@ -126,6 +146,8 @@ test('catalog cover splits general and slim summaries without the old guide',()=
  assert.ok(cover.indexOf('일반형 모델별 원가 요약')<cover.indexOf('슬림형 모델별 원가 요약'));
  assert.equal((cover.match(/<table class="req-table">/g)||[]).length,2);
  assert.ok(!cover.includes('<th>제품 유형</th>'));
+ assert.deepEqual([...markup.matchAll(/data-catalog-model="([^"]+)"/g)].map(match=>match[1]),['G1','G2','S1','S2']);
+ assert.doesNotMatch(h.json('catalogText()')+h.json('catalogEmailMarkup()'),/\b[GS][34]\b/);
 });
 
 test('Excel worksheets mirror the current catalog in the supplied three-sheet layout',()=>{
@@ -133,7 +155,8 @@ test('Excel worksheets mirror the current catalog in the supplied three-sheet la
  h.run(`const changed=structuredClone(catalog);changed.parts.push({id:'excel_part',category:'common',name:'엑셀 반영 시험품',pn:'EXCEL-PN',spec:'양식 반영',price:3210});changed.models[0].items.push({partId:'excel_part',qty:2,section:'model',van:'ALL'});applyCatalog(changed,{replaceOrder:true});const excelRecords=catalogRecords(),excelGeneral=catalogExcelDetail(excelRecords.filter(record=>record.type==='general')),excelSlim=catalogExcelDetail(excelRecords.filter(record=>record.type==='slim')),excelSummary=catalogExcelSummary(excelRecords,{general:excelGeneral.lastRow,slim:excelSlim.lastRow});`);
  assert.ok(h.json('excelGeneral.xml').includes('엑셀 반영 시험품 / 양식 반영'));
  assert.ok(h.json('excelGeneral.xml').includes('EXCEL-PN'));
- assert.ok(h.json('excelSlim.xml').includes('S4'));
+ assert.match(h.json('excelSlim.xml'),/>S2</);
+ assert.doesNotMatch(h.json('excelSummary')+h.json('excelGeneral.xml')+h.json('excelSlim.xml'),/>[GS][34]</);
  assert.ok(h.json('excelSummary').includes('키오스크 제품 유형 · 모델별 원가'));
  assert.ok(h.json('excelSummary').includes('SUMIFS'));
  assert.ok(h.json('excelSummary').includes('NICE VAN 최종 원가'));
@@ -180,5 +203,13 @@ test('old histories restore the original configuration and new histories preserv
  const h=app();h.run(`const originalState={...fresh(),type:'general',model:1,info:{site:'이전 이력',date:'2026-09-01'},overrides:{g8:{price:99}}};const modified=structuredClone(catalog);modified.models[0].items=modified.models[0].items.filter(row=>row.partId!=='g8');applyCatalog(modified,{replaceOrder:true});restoreOrder(originalState)`);
  assert.equal(h.json("calc().base.find(p=>p.id==='g8').price"),99);
  assert.equal(h.json('state.info.date'),'2026-09-01');
+ assert.equal(h.json("baseParts().some(part=>part.id==='c28')"),true);
+ assert.equal(h.json("catalogRecords()[0].equipment.some(part=>part.id==='c30')"),true);
+ assert.equal(h.json("catalogRecords()[0].fixed.some(part=>part.id==='g8')"),false);
  h.run('const snapshot=historySnapshot();resetRequest();restoreOrder(snapshot)');assert.equal(h.json("calc().base.find(p=>p.id==='g8').price"),99);
+ h.run("restoreOrder({...fresh(),type:'slim',model:4,catalogSnapshot:LEGACY_CATALOG})");
+ assert.equal(h.json('code()'),'S4');
+ assert.equal(h.json("baseParts().some(part=>part.id==='sm29')"),true);
+ h.run('applyCatalog(catalog,{replaceOrder:true})');
+ assert.equal(h.json('code()'),'S1');
 });
