@@ -148,7 +148,22 @@ function renderManagerOptionTools(){
 }
 function renderManagerOptions(){
  const groups=optionGroups(),options=manager.draft.options.filter(o=>o.group===manager.optionGroup);
- $('managerContent').innerHTML=options.length?options.map(o=>{const p=optionPart(o);return `<div class="manager-option-row" data-option-row="${o.id}"><label><span>옵션명</span><input data-admin="option" data-id="${o.id}" data-field="name" value="${esc(o.name)}" aria-label="옵션명" placeholder="옵션명을 입력하세요" maxlength="200">${o.ids.length>1?`<small>${o.ids.length}개 부품 묶음</small>`:''}</label><label><span>P/N</span><input data-admin="option" data-id="${o.id}" data-field="pn" value="${esc(p?.pn||'')}" aria-label="옵션 P/N" placeholder="-" maxlength="200"></label><label><span>금액 · 원</span><input type="number" min="0" max="1000000000000" step="any" data-admin="option" data-id="${o.id}" data-field="price" value="${p?.price??''}" aria-label="옵션 금액" placeholder="미확정"></label><label><span>그룹</span>${managerSelect(groups.map(group=>[group,group]),o.group,`data-admin="option" data-id="${o.id}" data-field="group" aria-label="옵션 그룹"`)}</label><label><span>단위</span>${managerSelect([['개','개'],['대','대'],['장','장'],['세트','세트']],o.unit,`data-admin="option" data-id="${o.id}" data-field="unit" aria-label="옵션 단위"`)}</label><label><span>기본 수량</span><input type="number" min="1" max="10000" data-admin="option" data-id="${o.id}" data-field="defaultQty" value="${o.defaultQty}" aria-label="옵션 기본 수량"></label><button class="manager-remove" data-click="removeCatalogOption('${o.id}')" aria-label="${esc(o.name||'새 옵션')} 제거">제거</button></div>`}).join(''):'<div class="manager-empty">이 그룹에 등록된 옵션이 없습니다. 위의 “이 그룹에 옵션 추가”를 눌러 직접 작성하세요.</div>';
+ $('managerContent').innerHTML=options.length?options.map((o,position)=>{
+  const p=optionPart(o),name=esc(o.name||'새 옵션');
+  return `<div class="manager-option-row" data-option-row="${o.id}">
+   <label><span>옵션명</span><input data-admin="option" data-id="${o.id}" data-field="name" value="${esc(o.name)}" aria-label="옵션명" placeholder="옵션명을 입력하세요" maxlength="200">${o.ids.length>1?`<small>${o.ids.length}개 부품 묶음</small>`:''}</label>
+   <label><span>P/N</span><input data-admin="option" data-id="${o.id}" data-field="pn" value="${esc(p?.pn||'')}" aria-label="옵션 P/N" placeholder="-" maxlength="200"></label>
+   <label><span>금액 · 원</span><input type="number" min="0" max="1000000000000" step="any" data-admin="option" data-id="${o.id}" data-field="price" value="${p?.price??''}" aria-label="옵션 금액" placeholder="미확정"></label>
+   <label><span>그룹</span>${managerSelect(groups.map(group=>[group,group]),o.group,`data-admin="option" data-id="${o.id}" data-field="group" aria-label="옵션 그룹"`)}</label>
+   <label><span>단위</span>${managerSelect([['개','개'],['대','대'],['장','장'],['세트','세트']],o.unit,`data-admin="option" data-id="${o.id}" data-field="unit" aria-label="옵션 단위"`)}</label>
+   <label><span>기본 수량</span><input type="number" min="1" max="10000" data-admin="option" data-id="${o.id}" data-field="defaultQty" value="${o.defaultQty}" aria-label="옵션 기본 수량"></label>
+   <div class="manager-order-buttons" role="group" aria-label="${name} 순서 변경">
+    <button type="button" class="manager-move" data-direction="-1" data-click="moveCatalogOption('${o.id}',-1)" aria-label="${name} 위로 이동" title="위로 이동" ${position===0?'disabled':''}>↑</button>
+    <button type="button" class="manager-move" data-direction="1" data-click="moveCatalogOption('${o.id}',1)" aria-label="${name} 아래로 이동" title="아래로 이동" ${position===options.length-1?'disabled':''}>↓</button>
+   </div>
+   <button class="manager-remove" data-click="removeCatalogOption('${o.id}')" aria-label="${name} 제거">제거</button>
+  </div>`;
+ }).join(''):'<div class="manager-empty">이 그룹에 등록된 옵션이 없습니다. 위의 “이 그룹에 옵션 추가”를 눌러 직접 작성하세요.</div>';
 }
 function managerInput(el){
  if(manager.loading||manager.saving||!manager.draft)return;
@@ -229,6 +244,22 @@ function addCatalogOption(){
  manager.draft.parts.push({id:partId,category:'common',name:'',pn:'',spec:'',price:null});
  manager.draft.options.push({id:optionId,name:'',ids:[partId],group,unit:'개',defaultQty:1,hint:'',replacement:false});
  managerDirty();renderManager();document.querySelector(`[data-option-row="${optionId}"] [data-field="name"]`)?.focus?.();
+}
+function moveCatalogOption(id,direction){
+ if(!manager.loaded||manager.loading||manager.saving||(direction!==-1&&direction!==1))return;
+ const options=manager.draft.options;
+ const group=options.filter(option=>option.group===manager.optionGroup);
+ const position=group.findIndex(option=>option.id===id);
+ const neighbor=group[position+direction];
+ if(position<0||!neighbor)return;
+
+ const from=options.indexOf(group[position]),to=options.indexOf(neighbor);
+ [options[from],options[to]]=[options[to],options[from]];
+ managerDirty();
+ renderManagerOptions();
+ const row=document.querySelector(`[data-option-row="${id}"]`);
+ const button=row?.querySelector(`[data-direction="${direction}"]:not(:disabled)`)||row?.querySelector('.manager-move:not(:disabled)');
+ button?.focus?.();
 }
 function removeCatalogOption(id){
  const data=manager.draft,option=data.options.find(o=>o.id===id);if(!option)return;

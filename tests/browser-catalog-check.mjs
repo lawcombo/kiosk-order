@@ -86,6 +86,23 @@ try{
  assert.equal(new Set(currentControls).size,1,'current group name, rename and add-option controls stay on one desktop row');
  await page.locator(`[data-option-row="${optionId}"]`).getByLabel('옵션 그룹',{exact:true}).selectOption('교체·기타');
  assert.equal(await page.evaluate(id=>manager.draft.options.find(o=>o.id===id).group,optionId),'교체·기타');
+ const groupRows=page.locator('.manager-option-row');
+ const currentOrder=()=>groupRows.evaluateAll(rows=>rows.map(row=>row.dataset.optionRow));
+ const originalOrder=await currentOrder();
+ const reorderedOption=page.locator('[data-option-row="'+optionId+'"]');
+ const moveUp=reorderedOption.getByRole('button',{name:/위로 이동/});
+ const moveDown=reorderedOption.getByRole('button',{name:/아래로 이동/});
+ assert.equal(originalOrder.at(-1),optionId);
+ assert.equal(await moveDown.isDisabled(),true);
+ assert.equal(await groupRows.first().getByRole('button',{name:/위로 이동/}).isDisabled(),true);
+ const expectedOrder=[...originalOrder.slice(0,-2),optionId,originalOrder.at(-2)];
+ await moveUp.click();
+ assert.deepEqual(await currentOrder(),expectedOrder);
+ await moveDown.click();
+ assert.deepEqual(await currentOrder(),originalOrder);
+ await moveUp.click();
+ assert.equal(await page.evaluate(id=>catalog.options.some(option=>option.id===id),optionId),false);
+ assert.equal(await groupRows.first().evaluate(row=>row.scrollWidth<=row.clientWidth),true,'option controls fit the desktop row');
  const optionPartId=await page.evaluate(id=>manager.draft.options.find(o=>o.id===id).ids[0],optionId);
  await page.getByRole('tab',{name:/모델 구성/}).click();
  assert.ok((await page.locator('.manager-readonly').textContent()).includes('관리 시험 필수품'));
@@ -104,10 +121,14 @@ try{
  assert.equal(await page.evaluate(()=>manager.dirty),true);assert.equal(await page.evaluate(()=>calc().total),initial);
  failSave=false;await saveManager(page);
  const stored=JSON.parse(files.get('parts.json')),newOption=stored.options.find(o=>o.id===optionId);
+ assert.deepEqual(stored.options.filter(option=>option.group==='교체·기타').map(option=>option.id),expectedOrder);
  assert.equal(stored.parts.find(p=>p.id===optionPartId).pn,'-');assert.equal(stored.parts.find(p=>p.id===optionPartId).price,null);assert.equal(stored.models[0].items.find(row=>row.partId===optionPartId).qty,3);assert.ok(stored.models[0].items.findIndex(row=>row.partId===optionPartId)<stored.models[0].items.findIndex(row=>row.partId===previousSpecific.id));
  assert.ok(stored.models.filter(m=>m.type==='general').every(m=>m.items.some(row=>row.partId===requiredId&&row.qty===2)));
  await page.getByRole('button',{name:'G2 일반형',exact:true}).click();assert.equal(await page.evaluate(()=>manager.model),'G2');
  await page.locator('#closeSettingsButton').click();
+ const mainOrder=await page.locator('#options .option input[type=number]').evaluateAll((inputs,ids)=>
+  inputs.map(input=>input.getAttribute('aria-label').replace(/ 수량$/,'')).filter(id=>ids.includes(id)),expectedOrder);
+ assert.deepEqual(mainOrder,expectedOrder);
  assert.equal(await page.evaluate(([id,previous,van])=>{const rows=baseParts('general',1,van==='ALL'?'NICE':van);return rows.findIndex(row=>row.id===id)<rows.findIndex(row=>row.id===previous)},[optionPartId,previousSpecific.id,previousSpecific.van]),true,'saved model-part order reaches the main configuration');
  assert.equal((await page.locator('#options .optionalGroup').allTextContents()).filter(group=>group==='교체·기타').length,1,'existing option group heading remains unique after moving an option');
  assert.equal(await page.locator('body>header').evaluate(el=>getComputedStyle(el).position),'sticky');await page.evaluate(()=>scrollTo(0,document.body.scrollHeight));await page.waitForTimeout(50);assert.ok((await page.locator('body>header').boundingBox()).y<=1,'main header stays visible while scrolling');await page.evaluate(()=>scrollTo(0,0));
