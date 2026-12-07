@@ -31,7 +31,22 @@ async function makePage(width=1440){
  });
  const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept());await page.goto('https://lawcombo.github.io/kiosk-order/');return{page,context};
 }
-async function openManager(page){await page.getByRole('button',{name:'부품 P/N·단가 관리',exact:true}).click();await page.waitForFunction(()=>manager.loaded&&!manager.loading)}
+async function openPasswordDialog(page){
+ await page.getByRole('button',{name:'부품 P/N·단가 관리',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'부품 P/N·단가 관리',exact:true});
+ await dialog.waitFor();
+ assert.equal(await page.locator('#settings').isVisible(),false);
+ return dialog;
+}
+async function openManager(page){
+ const dialog=await openPasswordDialog(page);
+ const input=dialog.getByLabel('비밀번호',{exact:true});
+ assert.equal(await input.inputValue(),'');
+ await input.fill('5959');
+ await input.press('Enter');
+ await page.waitForFunction(()=>document.getElementById('settings').open&&manager.loaded&&!manager.loading);
+ assert.equal(await dialog.isVisible(),false);
+}
 async function saveManager(page){await page.locator('#saveCatalogButton').click();await page.waitForFunction(()=>!manager.saving&&!manager.dirty)}
 async function screenshot(page,name){if(process.env.CHECK_SCREENSHOTS_DIR)await page.screenshot({path:path.join(process.env.CHECK_SCREENSHOTS_DIR,name+'.png')})}
 try{
@@ -60,6 +75,17 @@ try{
  const initial=await page.evaluate(()=>calc().total);
  for(const type of ['general','slim'])for(const model of [1,2]){await page.evaluate(([kind,value])=>{state.type=kind;state.model=value;render()},[type,model]);const messages=await page.locator('#warnings').textContent();for(const obsolete of ['슬림형 브라켓은 잠정단가 적용','카드발행기: 도어락 연동·장착 부속 확인','AI BOX의 녹화·저장·조회 구성 확인'])assert.ok(!messages.includes(obsolete))}await page.evaluate(()=>{state.type='general';state.model=1;render()});
  for(const type of ['general','slim']){await page.evaluate(kind=>{state.type=kind;state.model=1;state.showCost=true;render()},type);const breakdown=page.locator('#costBreakdown'),label=type==='general'?'일반형':'슬림형',text=await breakdown.textContent();assert.ok(text.includes(label+' 고정 부품'));assert.ok(text.includes(label+' 고정 부품 소계'));assert.ok(text.includes('모델별 포함 장비 소계'));assert.deepEqual(await breakdown.locator('.breakdown-section').allTextContents(),[label+' 고정 부품','모델별 포함 장비']);assert.deepEqual(await breakdown.locator('.breakdown-section td').evaluateAll(cells=>cells.map(cell=>getComputedStyle(cell).textAlign)),['left','left']);assert.ok(!text.includes('카드토출기는 함체, NVR은 저장용 HDD를 함께 포함합니다.'));assert.equal(await breakdown.getByRole('button',{name:/고정/}).count(),0)}await page.evaluate(()=>{state.type='general';state.model=1;state.showCost=false;render()});
+ const passwordDialog=await openPasswordDialog(page);
+ const passwordInput=passwordDialog.getByLabel('비밀번호',{exact:true});
+ assert.equal(await passwordInput.getAttribute('type'),'password');
+ await passwordInput.fill('59590');
+ await passwordDialog.getByRole('button',{name:'확인',exact:true}).click();
+ assert.equal(await passwordDialog.isVisible(),true);
+ assert.equal(await page.locator('#settings').isVisible(),false);
+ assert.equal(await passwordDialog.locator('#settingsPasswordError').textContent(),'비밀번호가 일치하지 않습니다.');
+ await passwordDialog.getByRole('button',{name:'취소',exact:true}).click();
+ assert.equal(await passwordDialog.isVisible(),false);
+ assert.equal(await page.locator('#settings').isVisible(),false);
  await page.evaluate(()=>scrollTo(0,300));const modalBackgroundY=await page.evaluate(()=>scrollY);await openManager(page);
  assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).overflow),'hidden');await page.mouse.move(5,5);await page.mouse.wheel(0,600);await page.waitForTimeout(50);assert.equal(await page.evaluate(()=>scrollY),modalBackgroundY,'main page stays fixed while a modal is open');
  assert.equal(await page.getByRole('tab',{name:/모델 구성/}).getAttribute('aria-selected'),'true');

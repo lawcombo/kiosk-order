@@ -38,8 +38,14 @@ html{scrollbar-gutter:stable}html:has(dialog[open]),body:has(dialog[open]){overf
 .manager-group-order .manager-group-tabs .btn{max-width:100%;overflow-wrap:anywhere}
 .manager-group-order>.manager-order-buttons{flex:none;align-self:flex-start}
 #options .optlabel{padding-inline-start:16px;min-width:0;overflow-wrap:anywhere}
+#settingsPasswordDialog{max-width:400px;padding:24px;color:var(--ink)}
+#settingsPasswordDialog label{display:block;margin-top:16px;font-size:14px;font-weight:600}
+#settingsPassword{width:100%;padding:10px 12px;margin-top:6px;border:1px solid var(--line);border-radius:8px;font-size:16px}
+#settingsPassword[aria-invalid=true]{border-color:#c62828}
+#settingsPasswordError{min-height:1.5em;margin:6px 0 12px;color:#ad3028;font-size:13px}
+#settingsPasswordDialog .toolbar{justify-content:flex-end}
 </style></head><body>
-<header><div class="brand">무인숙박 설치 품목 관리 및 출하 신청</div><div class="toolbar"><button class="btn" data-click="openHistory()">이력보기</button><button class="btn" data-click="openSettings()">부품 P/N·단가 관리</button></div></header>
+<header><div class="brand">무인숙박 설치 품목 관리 및 출하 신청</div><div class="toolbar"><button class="btn" data-click="openHistory()">이력보기</button><button class="btn" data-click="openSettingsPassword()">부품 P/N·단가 관리</button></div></header>
 <main><div>
 <section class="panel"><div class="sect"><h2><span class="num">1</span>제품 유형</h2></div><div class="types" id="types"></div></section>
 <section class="panel"><div class="sect"><h2><span class="num">2</span><span id="modelHeading"></span></h2><span class="muted" style="font-size:12px">1대 기준 부품 원가</span></div><div class="models" id="models"></div><div class="divider"></div><div class="row"><b>키오스크 수량</b><div id="mainQty"></div></div><div class="row van-row"><b>결제 VAN사</b><div class="van" id="vans"></div></div><div class="note">선택한 모델에 등록된 품목과 기본 수량이 포함됩니다.</div></section>
@@ -49,6 +55,18 @@ html{scrollbar-gutter:stable}html:has(dialog[open]),body:has(dialog[open]){overf
 <button class="btn" data-click="saveRequest()">신청서 저장 · 전달용 HTML</button>
 --><button class="btn" id="saveHistoryButton" data-click="saveHistory()">이력 저장</button></div><div class="save-status" id="saveHistoryStatus" role="status" aria-live="polite"></div><div class="summary-history-note">이력 저장 시 현재 작성 내용이 보관됩니다.</div><button class="linkbtn summary-new-request" data-click="resetRequest()">새 신청서 작성</button><div class="catalog-entry"><b class="summary-section-title">자료 내려받기</b><button class="btn" data-click="openCatalog()">전체 모델 원가 구성 내려받기</button><button class="btn" data-click="openOptionsCatalog()">추가옵션 구성 내려받기</button></div></div></aside></main>
 <dialog id="settings" aria-labelledby="managerTitle"><div class="manager-header"><div><h2 id="managerTitle">필수항목 · 모델 구성 관리</h2><p>타입별 필수항목과 모델별 구성품, 추가 옵션 그룹을 관리합니다. 저장하면 모든 사용자에게 적용됩니다.</p></div><button class="btn" id="closeSettingsButton" data-click="closeSettings()">닫기</button></div><div class="manager-tabs" role="tablist" aria-label="필수항목 및 모델 관리"><button role="tab" data-manager-tab="required" data-click="switchManagerTab('required')">필수항목 <small data-manager-count="required"></small></button><button role="tab" data-manager-tab="models" data-click="switchManagerTab('models')">모델 구성 <small data-manager-count="models">4</small></button><button role="tab" data-manager-tab="options" data-click="switchManagerTab('options')">추가 옵션 <small data-manager-count="options"></small></button></div><div id="managerFields" class="manager-fields" role="group" aria-label="설정 편집"><div id="managerTools" class="manager-tools"></div><div id="managerContent" class="manager-content"></div></div><div class="manager-footer"><p id="managerStatus" class="manager-status" role="status" aria-live="polite"></p><div class="toolbar"><button class="btn" id="reloadCatalogButton" data-click="reloadCatalog()">다시 불러오기</button><button class="btn primary" id="saveCatalogButton" data-click="saveCatalog()">변경사항 저장</button></div></div></dialog>
+<dialog id="settingsPasswordDialog" aria-labelledby="settingsPasswordTitle">
+ <h2 id="settingsPasswordTitle">부품 P/N·단가 관리</h2>
+ <form id="settingsPasswordForm" method="dialog" autocomplete="off">
+  <label for="settingsPassword">비밀번호</label>
+  <input id="settingsPassword" type="password" inputmode="numeric" aria-describedby="settingsPasswordError" required autofocus>
+  <p id="settingsPasswordError" aria-live="polite"></p>
+  <div class="toolbar">
+   <button id="cancelSettingsPassword" type="button" class="btn">취소</button>
+   <button type="submit" class="btn primary">확인</button>
+  </div>
+ </form>
+</dialog>
 <dialog id="printPreview"><div class="preview-toolbar"><div><h2>출하 신청서 미리보기</h2><small>요청 내용 복사와 동일한 항목과 순서로 표시됩니다.</small></div><div class="toolbar"><button class="btn" data-click="closePrintPreview()">닫기</button><button class="btn primary" data-click="printNow()">인쇄 / PDF로 저장</button></div></div><div id="previewPaper" class="preview-paper"></div></dialog>
 <dialog id="catalogPreview"><div class="preview-toolbar"><div><h2>전체 모델 원가 구성</h2><small>일반형 2종 · 슬림형 2종 / 1대 기준 / 추가 옵션 없음<br>CAT는 NICE·KIS 중 택1이며, 두 경우의 최종 원가를 함께 표시합니다.</small></div><div class="toolbar"><button class="btn" data-click="closeCatalog()">닫기</button><button class="btn" data-click="copyCatalog()">전체 표 복사</button><button class="btn primary" data-click="printCatalog()">PDF로 저장</button><button class="btn" id="downloadCatalogExcelButton" data-click="downloadCatalogExcel()">EXCEL로 내려받기</button></div></div><div class="catalog-guide">PDF로 저장을 누른 뒤 인쇄창의 대상을 ‘PDF로 저장’으로 선택하세요. EXCEL 파일은 현재 등록된 부품·P/N·단가를 반영합니다.</div><div id="catalogPaper" class="preview-paper"></div></dialog>
 <dialog id="optionsCatalogPreview" aria-labelledby="optionsCatalogTitle"><div class="preview-toolbar"><div><h2 id="optionsCatalogTitle">추가옵션 원가 구성</h2><small>전체 추가옵션 · 품목별 1개·1대 / 카드는 1장 기준</small></div><div class="toolbar"><button class="btn" data-click="closeOptionsCatalog()">닫기</button><button class="btn" data-click="copyOptionsCatalog()">전체 표 복사</button><button class="btn primary" data-click="printOptionsCatalog()">PDF로 저장</button></div></div><div class="catalog-guide">PDF로 저장을 누른 뒤 인쇄창의 대상을 ‘PDF로 저장’으로 선택하세요.</div><div id="optionsCatalogPaper" class="preview-paper"></div></dialog>
@@ -855,13 +873,46 @@ function printNow(){$('printPreview').close();window.print()}
 async function importRequest(el){const file=el.files[0];if(!file)return;try{const text=await file.text();let data;if(file.name.endsWith('.json'))data=JSON.parse(text);else{const dom=new DOMParser().parseFromString(text,'text/html'),node=dom.querySelector('#savedState');if(!node)throw Error();data=JSON.parse(node.textContent)}if(!data||!data.type)throw Error();restoreOrder(data);renderFields(fields,'info','infoForm');render();toast('신청서를 불러왔습니다.')}catch(e){toast('이 화면에서 저장한 신청서 HTML 파일을 선택하세요.')}el.value=''}
 function resetRequest(){if(!confirm('현재 작성 내용을 지우고 새 신청서를 만드시겠습니까?'))return;state=fresh();syncCatalogBindings();renderFields(fields,'info','infoForm');render()}
 
+function clearSettingsPasswordError(){
+ $('settingsPasswordError').textContent='';
+ $('settingsPassword').removeAttribute('aria-invalid');
+}
+function openSettingsPassword(){
+ const dialog=$('settingsPasswordDialog');
+ if(dialog.open||$('settings').open)return;
+ $('settingsPasswordForm').reset();
+ clearSettingsPasswordError();
+ dialog.showModal();
+}
+$('settingsPasswordForm').addEventListener('submit',event=>{
+ event.preventDefault();
+ const dialog=$('settingsPasswordDialog'),input=$('settingsPassword');
+ if(!dialog.open)return;
+ if(input.value!=='5959'){
+  $('settingsPasswordError').textContent='비밀번호가 일치하지 않습니다.';
+  input.setAttribute('aria-invalid','true');
+  input.focus();
+  input.select();
+  return;
+ }
+ dialog.close();
+ openSettings();
+});
+$('settingsPassword').addEventListener('input',clearSettingsPasswordError);
+$('cancelSettingsPassword').addEventListener('click',()=>$('settingsPasswordDialog').close());
+$('settingsPasswordDialog').addEventListener('close',()=>{
+ if($('settingsPasswordDialog').open)return;
+ $('settingsPasswordForm').reset();
+ clearSettingsPasswordError();
+});
+
 document.addEventListener('click',event=>{
  const pickerInput=event.target.closest('input[data-group="info"][type="date"],input[data-group="info"][type="time"]');
  if(pickerInput&&typeof pickerInput.showPicker==='function')try{pickerInput.showPicker()}catch{}
  const el=event.target.closest('[data-click]');if(!el)return;
  const cmd=el.getAttribute('data-click');
  if(cmd==="document.getElementById('importFile').click()"){$('importFile').click();return;}
- const zero={openSettings,closeSettings,saveRequest,printRequest,requestPdf,copyRequest,resetRequest,toggleFixed,closePrintPreview,printNow,openCatalog,closeCatalog,printCatalog,copyCatalog,downloadCatalogExcel,openHistory,closeHistory,refreshHistory,saveHistory,openOptionsCatalog,closeOptionsCatalog,printOptionsCatalog,copyOptionsCatalog,reloadCatalog,saveCatalog,addRequiredPart,addModelItem,copyModelItems,addCatalogOption,addOptionGroup,renameCurrentOptionGroup};
+ const zero={openSettingsPassword,closeSettings,saveRequest,printRequest,requestPdf,copyRequest,resetRequest,toggleFixed,closePrintPreview,printNow,openCatalog,closeCatalog,printCatalog,copyCatalog,downloadCatalogExcel,openHistory,closeHistory,refreshHistory,saveHistory,openOptionsCatalog,closeOptionsCatalog,printOptionsCatalog,copyOptionsCatalog,reloadCatalog,saveCatalog,addRequiredPart,addModelItem,copyModelItems,addCatalogOption,addOptionGroup,renameCurrentOptionGroup};
  const match=cmd.match(/^(\w+)\((.*)\)$/);if(!match)return;
  const fn=match[1],args=match[2];
  if(zero[fn]&&args===''){zero[fn]();return;}
