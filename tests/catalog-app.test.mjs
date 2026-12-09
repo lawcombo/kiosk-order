@@ -8,17 +8,38 @@ const baseline=JSON.parse(fs.readFileSync(new URL('./fixtures/default-models.jso
 const sharedCatalog=JSON.parse(fs.readFileSync(new URL('../parts.json',import.meta.url),'utf8'));
 const app=()=>appHarness(html);
 
-test('renumbered model/VAN combinations preserve the former AI BOX parts, quantities, prices and totals',()=>{
+test('historical model/VAN combinations preserve the former AI BOX parts, quantities, prices and totals',()=>{
  const h=app();
  assert.deepEqual(h.json('catalog.models.map(model=>model.id)'),['G1','G2','S1','S2']);
- h.run('applyCatalog(LEGACY_CATALOG)');
  for(const expected of baseline.models.filter(model=>model.model>=3)){
-  h.run(`state={...fresh(),type:'${expected.type}',model:${expected.model-2},van:'${expected.van}'}`);
+  h.run(`restoreOrder({...fresh(),type:'${expected.type}',model:${expected.model},van:'${expected.van}',catalogSnapshot:LEGACY_CATALOG})`);
   assert.deepEqual(h.json('({total:calc().total,parts:calc().base.map(p=>({id:p.id,qty:p.qty,price:p.price,pn:p.pn}))})'),{total:expected.total,parts:expected.parts},expected.type+expected.model+expected.van);
  }
+ h.run('resetRequest();applyCatalog(LEGACY_CATALOG)');
  const expectedOptions=baseline.options.map(option=>option.name==='여권인식기 교체 (다윈)'
   ?{...option,name:'여권인식기 (다윈)'}:option);
  assert.deepEqual(h.json('optionsCatalogRecords()'),expectedOptions);
+});
+
+test('new orders and model cost reports exclude conditional VAN rows but can add payment equipment as an option',()=>{
+ const h=app();
+ h.run(`const previousCatalog=structuredClone(LEGACY_CATALOG);
+ previousCatalog.options.push({id:'paymentCat',name:'결제 단말기 옵션',ids:['c35'],group:'결제 장비',unit:'개',defaultQty:1});
+ applyCatalog(previousCatalog);`);
+ for(const type of ['general','slim']){
+  h.run(`state.type='${type}';state.model=1;state.options={};`);
+  const initial=h.json('calc().total');
+  const catPrice=h.json("catalog.parts.find(part=>part.id==='c35').price");
+  assert.equal(h.json("baseParts().some(part=>['c35','c36','cat-pending'].includes(part.id))"),false);
+  assert.equal(h.json("catalogRecords().find(record=>record.type===state.type&&record.model.number===1).total"),initial);
+  assert.doesNotMatch(h.json('requestText()')+h.json('printMarkup()')+h.json('catalogMarkup()'),/NICE VAN|KIS VAN|결제 VAN/);
+  h.run("setQty('paymentCat',2)");
+  assert.equal(h.json('calc().total'),initial+catPrice*2);
+  assert.match(h.json('emailMarkup()'),/결제 단말기 옵션/);
+ }
+ h.run("restoreOrder({...fresh(),van:'KIS',catalogSnapshot:LEGACY_CATALOG})");
+ assert.equal(h.json("baseParts().some(part=>part.id==='c36')"),true);
+ assert.match(h.json('emailMarkup()'),/KIS VAN/);
 });
 
 test('live shared models keep their new IDs and legacy shared configurations migrate once',()=>{
@@ -42,7 +63,7 @@ test('the embedded editor and validator match their maintained sources',()=>{
 test('a model change updates calculation, request copies, print markup and both catalogs',()=>{
  const h=app();
  h.run(`const changed=structuredClone(catalog);changed.parts.push({id:'p_custom',category:'common',name:'새 시험 장치',pn:'TEST-PN',spec:'시험',price:1234});changed.models[0].items.push({partId:'p_custom',qty:3,section:'model',van:'ALL'});changed.options.push({id:'customOption',name:'새 시험 장치',ids:['p_custom'],group:'추가 장비',unit:'개',defaultQty:1,replacement:false});applyCatalog(changed,{replaceOrder:true});state.type='general';state.model=1;state.qty=2;state.priceDisclosure='Y';state.options.customOption={qty:4,on:true};`);
- const originalG1=h.json('cost(baseParts("general",1,"NICE",DEFAULT_CATALOG))');
+ const originalG1=h.json('cost(baseParts("general",1,"ALL",DEFAULT_CATALOG))');
  assert.equal(h.json('calc().total'),originalG1*2+1234*10);
  assert.ok(h.json('requestText()').includes('새 시험 장치'));
  assert.ok(h.json('requestMarkup()').includes('TEST-PN'));
@@ -186,7 +207,8 @@ test('Excel worksheets mirror the current catalog in the supplied three-sheet la
  assert.doesNotMatch(h.json('excelSummary')+h.json('excelGeneral.xml')+h.json('excelSlim.xml'),/>[GS][34]</);
  assert.ok(h.json('excelSummary').includes('키오스크 제품 유형 · 모델별 원가'));
  assert.ok(h.json('excelSummary').includes('SUMIFS'));
- assert.ok(h.json('excelSummary').includes('NICE VAN 최종 원가'));
+ assert.ok(h.json('excelSummary').includes('모델 기본 원가'));
+ assert.doesNotMatch(h.json('excelSummary')+h.json('excelGeneral.xml')+h.json('excelSlim.xml'),/NICE VAN|KIS VAN/);
  assert.ok(!h.json('excelSummary').includes('잠정단가'));
  assert.ok(h.json('catalogExcelWorkbook()').indexOf('<sheets>')<h.json('catalogExcelWorkbook()').indexOf('<calcPr'));
  assert.ok([...h.json('catalogExcelStyles()').matchAll(/<font>(.*?)<\/font>/g)].every(match=>match[1].indexOf('<color')<match[1].indexOf('<name')));

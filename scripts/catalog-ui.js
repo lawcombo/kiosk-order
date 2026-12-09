@@ -1,7 +1,7 @@
 // Embedded in index.html so the order page remains self-contained.
 const LEGACY_CATALOG=JSON.parse(document.getElementById('catalogData').textContent);
 const DEFAULT_CATALOG=JSON.parse(document.getElementById('activeCatalogData').textContent);
-let catalog=structuredClone(DEFAULT_CATALOG);
+let catalog=activeCatalog(DEFAULT_CATALOG);
 let catalogLoadSequence=0;
 let catalogLoadError='';
 const manager={draft:null,revision:null,loaded:false,loading:false,saving:false,dirty:false,tab:'models',model:'G1',requiredType:'general',optionGroup:'',groups:[],sequence:0};
@@ -13,19 +13,21 @@ function activeCatalog(input){
  data.options=data.options.map(option=>option.id==='passport'&&option.replacement
   ?{...option,replacement:false,hint:'',name:option.name==='여권인식기 교체 (다윈)'?'여권인식기 (다윈)':option.name}
   :option);
- if(data.schemaVersion===2)return data;
- const models=data.models.filter(model=>model.number>=3).map(model=>{
-  const number=model.number-2;
-  return {...model,number,id:model.id[0]+number};
- });
- return {...data,schemaVersion:2,models};
+ if(data.schemaVersion===1){
+  data.models=data.models.filter(model=>model.number>=3).map(model=>{
+   const number=model.number-2;
+   return {...model,number,id:model.id[0]+number};
+  });
+  data.schemaVersion=2;
+ }
+ // The current catalog uses ordinary add-ons for payment equipment.
+ // Historical snapshots retain their original VAN-specific rows.
+ for(const model of data.models)model.items=model.items.filter(row=>row.van==='ALL');
+ return data;
 }
 function modelSummary(type=state.type,number=state.model,data=currentCatalog()){
  const m=modelInfo(type,number,data);
- const defaults=data.schemaVersion===1?LEGACY_CATALOG:DEFAULT_CATALOG;
- const original=defaults.models.find(model=>model.id===m.id);
- if(m.description&&m.description!==original.description)return m.description;
- if(JSON.stringify(m.items)===JSON.stringify(original.items)&&m.items.every(row=>data.parts.find(p=>p.id===row.partId)?.name===defaults.parts.find(p=>p.id===row.partId)?.name))return m.description;
+ if(m.description)return m.description;
  const names=m.items.filter(row=>row.van==='ALL'&&row.section!=='fixed').map(row=>data.parts.find(p=>p.id===row.partId)?.name).filter(Boolean);
  return names.length?names.slice(0,3).join(' · ')+(names.length>3?' 외 '+(names.length-3)+'종':''):'등록된 기본 품목 '+m.items.filter(row=>row.van==='ALL').length+'종';
 }
@@ -138,13 +140,17 @@ function renderManagerRequired(){
  $('managerContent').innerHTML=rows.length?rows.map(({part:p,qty})=>`<div class="manager-part-row" data-required-row="${p.id}"><label><span>필수항목명</span><input data-admin="required" data-id="${p.id}" data-field="name" aria-label="필수항목명" value="${esc(p.name)}" placeholder="필수항목명을 입력하세요" maxlength="200"></label><label><span>P/N</span><input data-admin="required" data-id="${p.id}" data-field="pn" aria-label="P/N" value="${esc(p.pn)}" placeholder="-" maxlength="200"></label><label><span>금액 · 원</span><input type="number" min="0" max="1000000000000" step="any" data-admin="required" data-id="${p.id}" data-field="price" aria-label="금액" value="${p.price??''}" placeholder="미확정"></label><label><span>기본 수량</span><input type="number" min="1" max="10000" data-admin="required" data-id="${p.id}" data-field="qty" aria-label="기본 수량" value="${qty}"></label><button class="manager-remove" data-click="removeRequiredPart('${p.id}')" aria-label="${esc(p.name||'새 필수항목')} 제거">제거</button></div>`).join(''):'<div class="manager-empty">등록된 필수항목이 없습니다. 위의 “필수항목 추가”를 눌러 등록하세요.</div>';
 }
 function selectManagerModel(id){manager.model=id;renderManager();$('managerContent').scrollTop=0}
-function modelCostPreview(data,m){return ['NICE','KIS'].map(van=>{const rows=m.items.filter(row=>row.van==='ALL'||row.van===van).map(row=>({...data.parts.find(p=>p.id===row.partId),qty:row.qty}));return `<div><small>${van} VAN 기준</small><b>${money(cost(rows))}</b><span>${unknown(rows).length?'미확정 '+unknown(rows).length+'건':'등록된 단가 기준'}</span></div>`}).join('')}
+function modelCostPreview(data,m){
+ const rows=baseParts(m.type,m.number,'ALL',data,p=>p);
+ const missing=unknown(rows).length;
+ return `<div><small>모델 기본 원가</small><b>${money(cost(rows))}</b><span>${missing?'미확정 '+missing+'건':'등록된 단가 기준'}</span></div>`;
+}
 function renderManagerModel(){
  const data=manager.draft,m=data.models.find(x=>x.id===manager.model),requiredIds=requiredPartIds(data,m.type),used=new Set(m.items.map(row=>row.partId));
  const required=m.items.filter(row=>requiredIds.has(row.partId)).map(row=>({...row,part:data.parts.find(p=>p.id===row.partId)})).filter(row=>row.part);
  const specific=m.items.map((row,index)=>({...row,index,part:data.parts.find(p=>p.id===row.partId)})).filter(row=>row.part&&!requiredIds.has(row.partId));
  const choices=data.options.filter(o=>o.ids.some(id=>!used.has(id)&&!requiredIds.has(id)));
- $('managerContent').innerHTML=`<div class="manager-model-summary"><div class="manager-model-info"><b>${m.id} 모델</b><div class="manager-model-fields"><label>모델 이름<input data-admin="model" data-field="title" value="${esc(m.title)}" aria-label="모델 이름" maxlength="100"></label><label>구성 설명 · 비워두면 자동 표시<input data-admin="model" data-field="description" value="${esc(m.description)}" aria-label="모델 구성 설명" maxlength="300"></label></div></div><div class="manager-cost-preview" id="managerModelCosts">${modelCostPreview(data,m)}</div></div><section class="manager-readonly"><div class="manager-section-title"><div><b>${categoryName(m.type)} 필수항목</b><small>필수항목 탭에서만 수정할 수 있습니다.</small></div><span>${required.length}개</span></div><div class="manager-required-list">${required.map(row=>`<div><b>${esc(row.part.name)}</b><span>${esc(row.part.pn)} · ${row.qty}개 · ${row.part.price===null?'미확정':money(row.part.price)}</span></div>`).join('')||'<div class="manager-empty">등록된 필수항목이 없습니다.</div>'}</div></section><section class="manager-model-specific"><div class="manager-section-title"><div><b>${m.id} 추가 구성품</b><small>추가 옵션 탭에 등록된 부품을 선택하고 위·아래 버튼으로 표시 순서를 변경합니다.</small></div><span>${specific.length}개</span></div><div class="manager-add-line">${managerSelect([['','추가할 옵션 선택'],...choices.map(o=>[o.id,o.group+' / '+o.name])],'','id="modelPartPicker" aria-label="모델에 추가할 옵션"')}<button class="btn" data-click="addModelItem()">+ 모델에 추가</button></div><div class="manager-model-rows">${specific.map((row,position)=>{const source=optionForPart(row.partId,data),name=esc(row.part.name);return `<div class="manager-model-row" data-model-part="${row.part.id}"><div><b>${name}</b><small>${source?esc(source.group)+' · ':''}${esc(row.part.pn)} · ${row.part.price===null?'미확정':money(row.part.price)}</small></div><label><span>수량</span><input type="number" min="1" max="10000" data-admin="item" data-index="${row.index}" data-field="qty" value="${row.qty}" aria-label="${name} 수량"></label><label><span>VAN 조건</span>${managerSelect([['ALL','항상 포함'],['NICE','NICE VAN만'],['KIS','KIS VAN만']],row.van,`data-admin="item" data-index="${row.index}" data-field="van" aria-label="VAN 조건"`)}</label><div class="manager-order-buttons" aria-label="${name} 순서 변경"><button class="manager-move" data-click="moveModelItem(${row.index},-1)" aria-label="${name} 위로 이동" title="위로 이동" ${position===0?'disabled':''}>↑</button><button class="manager-move" data-click="moveModelItem(${row.index},1)" aria-label="${name} 아래로 이동" title="아래로 이동" ${position===specific.length-1?'disabled':''}>↓</button></div><button class="manager-remove" data-click="removeModelItem(${row.index})" aria-label="${name} 모델에서 제외">제외</button></div>`}).join('')||'<div class="manager-empty">이 모델에 추가한 구성품이 없습니다.</div>'}</div></section><details class="manager-advanced"><summary>다른 모델의 추가 구성품 복사</summary><div class="manager-add-line">${managerSelect([['','복사할 모델 선택'],...data.models.filter(x=>x.id!==m.id).map(x=>[x.id,x.id+' · '+x.title])],'','id="copyModelPicker" aria-label="구성을 복사할 모델"')}<button class="btn" data-click="copyModelItems()">구성 복사</button></div></details>`;
+ $('managerContent').innerHTML=`<div class="manager-model-summary"><div class="manager-model-info"><b>${m.id} 모델</b><div class="manager-model-fields"><label>모델 이름<input data-admin="model" data-field="title" value="${esc(m.title)}" aria-label="모델 이름" maxlength="100"></label><label>구성 설명 · 비워두면 자동 표시<input data-admin="model" data-field="description" value="${esc(m.description)}" aria-label="모델 구성 설명" maxlength="300"></label></div></div><div class="manager-cost-preview" id="managerModelCosts">${modelCostPreview(data,m)}</div></div><section class="manager-readonly"><div class="manager-section-title"><div><b>${categoryName(m.type)} 필수항목</b><small>필수항목 탭에서만 수정할 수 있습니다.</small></div><span>${required.length}개</span></div><div class="manager-required-list">${required.map(row=>`<div><b>${esc(row.part.name)}</b><span>${esc(row.part.pn)} · ${row.qty}개 · ${row.part.price===null?'미확정':money(row.part.price)}</span></div>`).join('')||'<div class="manager-empty">등록된 필수항목이 없습니다.</div>'}</div></section><section class="manager-model-specific"><div class="manager-section-title"><div><b>${m.id} 추가 구성품</b><small>추가 옵션 탭에 등록된 부품을 선택하고 위·아래 버튼으로 표시 순서를 변경합니다.</small></div><span>${specific.length}개</span></div><div class="manager-add-line">${managerSelect([['','추가할 옵션 선택'],...choices.map(o=>[o.id,o.group+' / '+o.name])],'','id="modelPartPicker" aria-label="모델에 추가할 옵션"')}<button class="btn" data-click="addModelItem()">+ 모델에 추가</button></div><div class="manager-model-rows">${specific.map((row,position)=>{const source=optionForPart(row.partId,data),name=esc(row.part.name);return `<div class="manager-model-row" data-model-part="${row.part.id}"><div><b>${name}</b><small>${source?esc(source.group)+' · ':''}${esc(row.part.pn)} · ${row.part.price===null?'미확정':money(row.part.price)}</small></div><label><span>수량</span><input type="number" min="1" max="10000" data-admin="item" data-index="${row.index}" data-field="qty" value="${row.qty}" aria-label="${name} 수량"></label><div class="manager-order-buttons" aria-label="${name} 순서 변경"><button class="manager-move" data-click="moveModelItem(${row.index},-1)" aria-label="${name} 위로 이동" title="위로 이동" ${position===0?'disabled':''}>↑</button><button class="manager-move" data-click="moveModelItem(${row.index},1)" aria-label="${name} 아래로 이동" title="아래로 이동" ${position===specific.length-1?'disabled':''}>↓</button></div><button class="manager-remove" data-click="removeModelItem(${row.index})" aria-label="${name} 모델에서 제외">제외</button></div>`}).join('')||'<div class="manager-empty">이 모델에 추가한 구성품이 없습니다.</div>'}</div></section><details class="manager-advanced"><summary>다른 모델의 추가 구성품 복사</summary><div class="manager-add-line">${managerSelect([['','복사할 모델 선택'],...data.models.filter(x=>x.id!==m.id).map(x=>[x.id,x.id+' · '+x.title])],'','id="copyModelPicker" aria-label="구성을 복사할 모델"')}<button class="btn" data-click="copyModelItems()">구성 복사</button></div></details>`;
 }
 function renderManagerOptionTools(){
  const groups=optionGroups();if(!groups.includes(manager.optionGroup))manager.optionGroup=groups[0]||'추가 장비';
@@ -206,10 +212,7 @@ function managerInput(el){
  }
  const row=admin==='model'?m:admin==='item'?m.items[Number(index)]:null;if(!row)return;
  const previous=row[field];row[field]=field==='qty'?Number(el.value):el.value;
- if(admin==='item'){
-  m.description='';const description=document.querySelector('[data-admin="model"][data-field="description"]');if(description)description.value='';
-  if($('managerModelCosts'))$('managerModelCosts').innerHTML=modelCostPreview(manager.draft,m);
- }
+ if(admin==='item')$('managerModelCosts').innerHTML=modelCostPreview(manager.draft,m);
  if(previous!==row[field])managerDirty();
 }
 function addRequiredPart(){
@@ -222,27 +225,31 @@ function addRequiredPart(){
 function removeRequiredPart(id){const p=manager.draft.parts.find(p=>p.id===id);if(!p)return;if(!confirm(`“${p.name||'새 필수항목'}”을 삭제할까요? ${categoryName(manager.requiredType)} 4개 모델에서 함께 제거됩니다.`))return;removeCatalogPart(id)}
 function removeCatalogPart(id){
  const data=manager.draft,p=data.parts.find(p=>p.id===id);if(!p)return;
- data.parts=data.parts.filter(p=>p.id!==id);for(const m of data.models){const before=m.items.length;m.items=m.items.filter(row=>row.partId!==id);if(before!==m.items.length)m.description='';if(m.replacementBaseId===id)m.replacementBaseId=null}
+ data.parts=data.parts.filter(p=>p.id!==id);
+ for(const model of data.models){
+  model.items=model.items.filter(row=>row.partId!==id);
+  if(model.replacementBaseId===id)model.replacementBaseId=null;
+ }
  data.options=data.options.map(o=>({...o,ids:o.ids.filter(key=>key!==id)})).filter(o=>o.ids.length);syncManagerGroups(data);managerDirty();renderManager();
 }
 function addModelItem(){
  const option=manager.draft.options.find(o=>o.id===$('modelPartPicker').value);if(!option)return;
  const m=manager.draft.models.find(m=>m.id===manager.model),used=new Set(m.items.map(row=>row.partId));for(const id of option.ids)if(!used.has(id))m.items.push({partId:id,qty:1,section:'model',van:'ALL'});
- m.description='';managerDirty();renderManager();
+ managerDirty();renderManager();
 }
-function removeModelItem(index){const m=manager.draft.models.find(m=>m.id===manager.model);m.items.splice(index,1);m.description='';managerDirty();renderManager()}
+function removeModelItem(index){const m=manager.draft.models.find(m=>m.id===manager.model);m.items.splice(index,1);managerDirty();renderManager()}
 function moveModelItem(index,direction){
  const m=manager.draft.models.find(m=>m.id===manager.model),requiredIds=requiredPartIds(manager.draft,m.type),current=m.items[index];if(!current)return;
  const fixed=m.items.filter(row=>requiredIds.has(row.partId)),specific=m.items.filter(row=>!requiredIds.has(row.partId)),position=specific.indexOf(current),target=position+direction;
  if(position<0||target<0||target>=specific.length)return;
- [specific[position],specific[target]]=[specific[target],specific[position]];m.items=[...fixed,...specific];m.description='';managerDirty();renderManager();
+ [specific[position],specific[target]]=[specific[target],specific[position]];m.items=[...fixed,...specific];managerDirty();renderManager();
 }
 function copyModelItems(){
  const source=manager.draft.models.find(m=>m.id===$('copyModelPicker').value),target=manager.draft.models.find(m=>m.id===manager.model);if(!source)return;
  if(!confirm(`${source.id}의 추가 구성품을 ${target.id}에 복사할까요? ${target.id}의 필수항목은 유지됩니다.`))return;
  const targetRequired=requiredPartIds(manager.draft,target.type),sourceRequired=requiredPartIds(manager.draft,source.type),fixed=target.items.filter(row=>targetRequired.has(row.partId));
  const used=new Set(fixed.map(row=>row.partId)),specific=source.items.filter(row=>!sourceRequired.has(row.partId)&&!used.has(row.partId)).map(row=>structuredClone(row));
- target.items=[...fixed,...specific];target.description='';managerDirty();renderManager();
+ target.items=[...fixed,...specific];managerDirty();renderManager();
 }
 function selectOptionGroup(index){const group=optionGroups()[index];if(group){manager.optionGroup=group;renderManager();$('managerContent').scrollTop=0}}
 function moveOptionGroup(direction){
@@ -299,6 +306,10 @@ function removeCatalogOption(id){
  const data=manager.draft,option=data.options.find(o=>o.id===id);if(!option)return;
  const models=data.models.filter(m=>m.items.some(row=>option.ids.includes(row.partId)));
  if(models.length&&!confirm(`“${option.name||'새 옵션'}”은 ${models.map(m=>m.id).join(', ')} 모델에서 사용 중입니다. 옵션과 모델 구성을 함께 제거할까요?`))return;
- data.options=data.options.filter(o=>o.id!==id);for(const m of data.models){const before=m.items.length;m.items=m.items.filter(row=>!option.ids.includes(row.partId));if(before!==m.items.length)m.description=''}
+ data.options=data.options.filter(o=>o.id!==id);
+ for(const model of models){
+  model.items=model.items.filter(row=>!option.ids.includes(row.partId));
+  if(option.ids.includes(model.replacementBaseId))model.replacementBaseId=null;
+ }
  const stillUsed=new Set(data.options.flatMap(o=>o.ids));data.parts=data.parts.filter(p=>!option.ids.includes(p.id)||stillUsed.has(p.id));syncManagerGroups(data);managerDirty();renderManager();
 }

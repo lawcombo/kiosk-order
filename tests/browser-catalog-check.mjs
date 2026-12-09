@@ -51,6 +51,7 @@ async function saveManager(page){await page.locator('#saveCatalogButton').click(
 async function screenshot(page,name){if(process.env.CHECK_SCREENSHOTS_DIR)await page.screenshot({path:path.join(process.env.CHECK_SCREENSHOTS_DIR,name+'.png')})}
 try{
  const {page,context}=await makePage();
+ assert.equal(await page.getByText('결제 VAN사',{exact:true}).count(),0);
  assert.equal(await page.locator('body>header .brand').textContent(),'무인숙박 설치 품목 관리 및 출하 신청');
  const headerBrandBox=await page.locator('body>header .brand').boundingBox(),firstPanelBox=await page.locator('main>div>.panel').first().boundingBox(),headerActionsBox=await page.locator('body>header .toolbar').boundingBox(),summaryBox=await page.locator('main>.summary').boundingBox();
  assert.ok(Math.abs(headerBrandBox.x-firstPanelBox.x)<=1,'header left edge aligns with the body');
@@ -157,10 +158,15 @@ try{
  assert.equal(await page.locator('.manager-readonly input').count(),0);
  const modelFieldTops=await page.locator('.manager-model-fields input').evaluateAll(elements=>elements.map(el=>Math.round(el.getBoundingClientRect().top)));
  assert.equal(new Set(modelFieldTops).size,1,'model name and description fields stay on one desktop row');
+ const descriptionField=page.getByLabel('모델 구성 설명',{exact:true});
+ const savedDescription='직접 입력한 구성 설명';
+ await descriptionField.fill(savedDescription);
+ assert.equal(await page.getByLabel('VAN 조건',{exact:true}).count(),0);
  await page.locator('#modelPartPicker').selectOption(optionId);await page.getByRole('button',{name:'+ 모델에 추가',exact:true}).click();
  await page.locator(`[data-model-part="${optionPartId}"]`).getByLabel(/수량/).fill('3');
  const previousSpecific=await page.evaluate(id=>{const m=manager.draft.models.find(model=>model.id==='G1'),required=requiredPartIds(manager.draft,m.type),specific=m.items.filter(row=>!required.has(row.partId)),position=specific.findIndex(row=>row.partId===id);return position>0?{id:specific[position-1].partId,van:specific[position-1].van}:null},optionPartId);assert.ok(previousSpecific);
  await page.locator(`[data-model-part="${optionPartId}"]`).getByRole('button',{name:/위로 이동/}).click();
+ assert.equal(await descriptionField.inputValue(),savedDescription);
  assert.equal(await page.evaluate(([id,previous])=>{const m=manager.draft.models.find(model=>model.id==='G1');return m.items.findIndex(row=>row.partId===id)<m.items.findIndex(row=>row.partId===previous)},[optionPartId,previousSpecific.id]),true);
  for(const selector of ['.manager-header','.manager-footer']){const box=await page.locator(selector).boundingBox();assert.ok(box.y>=0&&box.y+box.height<=1050,'editor chrome remains visible: '+selector)}
  await screenshot(page,'catalog-model-editor');
@@ -169,12 +175,14 @@ try{
  assert.equal(await page.evaluate(()=>manager.dirty),true);assert.equal(await page.evaluate(()=>calc().total),initial);
  failSave=false;await saveManager(page);
  const stored=JSON.parse(files.get('parts.json')),newOption=stored.options.find(o=>o.id===optionId);
+ assert.equal(stored.models.find(model=>model.id==='G1').description,savedDescription);
  assert.deepEqual(stored.options.filter(option=>option.group==='교체·기타').map(option=>option.id),expectedOrder);
  assert.deepEqual([...new Set(stored.options.map(option=>option.group))],expectedGroupOrder);
  assert.equal(stored.parts.find(p=>p.id===optionPartId).pn,'-');assert.equal(stored.parts.find(p=>p.id===optionPartId).price,null);assert.equal(stored.models[0].items.find(row=>row.partId===optionPartId).qty,3);assert.ok(stored.models[0].items.findIndex(row=>row.partId===optionPartId)<stored.models[0].items.findIndex(row=>row.partId===previousSpecific.id));
  assert.ok(stored.models.filter(m=>m.type==='general').every(m=>m.items.some(row=>row.partId===requiredId&&row.qty===2)));
  await page.getByRole('button',{name:'G2 일반형',exact:true}).click();assert.equal(await page.evaluate(()=>manager.model),'G2');
  await page.locator('#closeSettingsButton').click();
+ assert.equal(await page.locator('#models .model-body small').first().textContent(),savedDescription);
  const mainOrder=await page.locator('#options .option input[type=number]').evaluateAll((inputs,ids)=>
   inputs.map(input=>input.getAttribute('aria-label').replace(/ 수량$/,'')).filter(id=>ids.includes(id)),expectedOrder);
  assert.deepEqual(mainOrder,expectedOrder);
@@ -193,7 +201,7 @@ try{
  await page.getByRole('button',{name:'인쇄',exact:true}).click();const previewText=await page.locator('#previewPaper').textContent();assert.ok(previewText.includes('관리 시험 장치'));assert.ok(previewText.includes('여권인식기 (다윈)'));assert.ok(!previewText.includes('와이즈큐브 제외 금액'));assert.equal(await page.locator('#previewPaper .req-unneeded-row').count(),1);assert.equal(await page.locator('#previewPaper .req-unneeded').first().evaluate(el=>getComputedStyle(el).textDecorationLine),'line-through');assert.deepEqual(await page.locator('#previewPaper .info-emphasis').evaluateAll(nodes=>nodes.map(node=>({text:node.textContent,color:getComputedStyle(node).color}))),[{text:'강조 신청자 / 운영팀',color:'rgb(198, 40, 40)'},{text:'강조 키오스크',color:'rgb(198, 40, 40)'}]);assert.deepEqual(await page.locator('#previewPaper .info-emphasis-label').evaluateAll(nodes=>nodes.map(node=>({text:node.textContent,color:getComputedStyle(node).color}))),[{text:'★ 신청자 / 소속',color:'rgb(198, 40, 40)'},{text:'★ 키오스크 닉네임',color:'rgb(198, 40, 40)'}]);const copiedSections=await page.evaluate(html=>[...new DOMParser().parseFromString(html,'text/html').querySelectorAll('h3')].map(node=>node.textContent),copiedHtml),printedSections=await page.locator('#previewPaper h3').allTextContents();assert.deepEqual(printedSections,copiedSections);const a4Pages=page.locator('#previewPaper>.email-print-sheet');assert.equal(await a4Pages.count(),3);for(const box of await a4Pages.evaluateAll(nodes=>nodes.map(node=>({width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height}))))assert.ok(Math.abs(box.height/box.width-297/210)<.03,`A4 ratio: ${box.width}x${box.height}`);assert.deepEqual(await page.locator('#previewPaper .print-page-number').allTextContents(),['1 / 3','2 / 3','3 / 3']);assert.equal(await page.locator('#previewPaper .req-pn').first().evaluate(el=>getComputedStyle(el).fontSize),'11.5px');assert.ok((await page.locator('#printPreview small').textContent()).includes('요청 내용 복사와 동일'));await screenshot(page,'emphasized-field-star');await page.locator('#printPreview').getByRole('button',{name:'닫기',exact:true}).click();
  await page.getByRole('button',{name:'전체 모델 원가 구성 내려받기',exact:true}).click();const cover=page.locator('#catalogPaper .catalog-cover');assert.deepEqual(await cover.locator('.req-section').allTextContents(),['01일반형 모델별 원가 요약','02슬림형 모델별 원가 요약']);assert.equal(await cover.locator('.req-table').count(),2);assert.ok(!(await cover.textContent()).includes('원가 구성 기준'));assert.ok((await page.locator('[data-catalog-model="G1"]').textContent()).includes('관리 시험 장치'));
  const workbook=await page.evaluate(async()=>{const bytes=await buildCatalogExcel(),zip=await JSZip.loadAsync(bytes);return{size:bytes.length,names:Object.keys(zip.files),workbook:await zip.file('xl/workbook.xml').async('string'),summary:await zip.file('xl/worksheets/sheet1.xml').async('string'),general:await zip.file('xl/worksheets/sheet2.xml').async('string'),slim:await zip.file('xl/worksheets/sheet3.xml').async('string')}});
- assert.ok(workbook.size>5000);assert.ok(workbook.names.includes('[Content_Types].xml'));assert.ok(workbook.workbook.includes('모델별 원가 요약'));assert.ok(workbook.workbook.includes('일반형 부품 상세'));assert.ok(workbook.workbook.includes('슬림형 부품 상세'));assert.ok(workbook.summary.includes('NICE VAN 최종 원가'));assert.ok(workbook.summary.includes('SUMIFS'));assert.ok(workbook.general.includes('관리 시험 장치'));assert.ok(workbook.general.includes('REQ-PN'));assert.match(workbook.slim,/>S2</);assert.doesNotMatch(workbook.summary+workbook.general+workbook.slim,/>[GS][34]</);
+ assert.ok(workbook.size>5000);assert.ok(workbook.names.includes('[Content_Types].xml'));assert.ok(workbook.workbook.includes('모델별 원가 요약'));assert.ok(workbook.workbook.includes('일반형 부품 상세'));assert.ok(workbook.workbook.includes('슬림형 부품 상세'));assert.ok(workbook.summary.includes('모델 기본 원가'));assert.doesNotMatch(workbook.summary+workbook.general+workbook.slim,/NICE VAN|KIS VAN/);assert.ok(workbook.summary.includes('SUMIFS'));assert.ok(workbook.general.includes('관리 시험 장치'));assert.ok(workbook.general.includes('REQ-PN'));assert.match(workbook.slim,/>S2</);assert.doesNotMatch(workbook.summary+workbook.general+workbook.slim,/>[GS][34]</);
  const downloadEvent=page.waitForEvent('download');await page.locator('#catalogPreview').getByRole('button',{name:'EXCEL로 내려받기',exact:true}).click();const excelDownload=await downloadEvent;assert.equal(excelDownload.suggestedFilename(),'키오스크_제품유형별_모델별_원가구성.xlsx');if(process.env.CHECK_EXCEL_PATH)await excelDownload.saveAs(path.resolve(process.env.CHECK_EXCEL_PATH));const excelPath=await excelDownload.path(),excelBytes=fs.readFileSync(excelPath);assert.equal(excelBytes.subarray(0,4).toString('hex'),'504b0304');
  await page.locator('#catalogPreview').getByRole('button',{name:'닫기',exact:true}).click();
  await page.getByRole('button',{name:'추가옵션 구성 내려받기',exact:true}).click();
@@ -202,7 +210,7 @@ try{
  await page.locator('#optionsCatalogPreview').getByRole('button',{name:'닫기',exact:true}).click();
  await page.locator('[data-key="site"]').fill('관리 변경 전 신청서');await page.locator('#saveHistoryButton').click();await page.waitForFunction(()=>document.getElementById('saveHistoryStatus').textContent.startsWith('저장 완료'));
  const historical=files.get('history.json');assert.ok(JSON.parse(historical).entries[0].state.catalogSnapshot.parts.some(p=>p.id===optionPartId));assert.equal(JSON.parse(historical).entries[0].state.options.passport.qty,3);assert.deepEqual(JSON.parse(historical).entries[0].state.infoEmphasis,{applicant:true,nickname:true});assert.deepEqual(JSON.parse(historical).entries[0].state.excludedParts,{'general|1|NICE':['g8']});
- await openManager(page);assert.equal(await page.getByRole('tab',{name:/모델 구성/}).getAttribute('aria-selected'),'true');assert.equal(await page.evaluate(()=>manager.model),'G1');await page.getByRole('tab',{name:/추가 옵션/}).click();
+ await openManager(page);assert.equal(await page.getByRole('tab',{name:/모델 구성/}).getAttribute('aria-selected'),'true');assert.equal(await page.evaluate(()=>manager.model),'G1');assert.equal(await descriptionField.inputValue(),savedDescription);await page.getByRole('tab',{name:/추가 옵션/}).click();
  assert.deepEqual(await groupOrder(),expectedGroupOrder);
  await page.locator('.manager-group-tabs').getByRole('button',{name:/교체·기타/}).click();await page.locator(`[data-option-row="${optionId}"]`).getByRole('button',{name:/제거/}).click();await page.getByRole('tab',{name:/필수항목/}).click();await page.locator(`[data-required-row="${requiredId}"]`).getByRole('button',{name:/제거/}).click();await page.locator('[data-required-row="g8"]').getByLabel('금액',{exact:true}).fill('200000');await saveManager(page);await page.locator('#closeSettingsButton').click();
  assert.equal(files.get('history.json'),historical);assert.ok(!JSON.parse(files.get('parts.json')).parts.some(p=>p.id===optionPartId||p.id===requiredId));
