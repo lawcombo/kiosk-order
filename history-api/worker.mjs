@@ -3,7 +3,7 @@ const MAX_HISTORY_BYTES = 900 * 1024;
 const PAGE_SIZE = 10;
 const RECORD_ID = /^\d{8}T\d{9}Z_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DEFAULT_ORIGINS = 'https://lawcombo.github.io,http://127.0.0.1:4173,http://localhost:4173';
-const INFO_KEYS = ['applicant', 'date', 'site', 'business', 'contact', 'install', 'installTime', 'address', 'nickname', 'catid', 'sw', 'pms', 'delivery', 'notes'];
+const INFO_KEYS = ['applicant', 'date', 'site', 'business', 'contact', 'install', 'installTime', 'address', 'nickname', 'paymentVan', 'catid', 'sw', 'pms', 'delivery', 'notes'];
 
 class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }

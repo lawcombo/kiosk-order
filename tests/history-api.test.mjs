@@ -51,6 +51,8 @@ test('empty repository lists no history; missing secret never fakes a save', asy
 
 test('save creates one Unicode JSON snapshot and reloads exact historical values', async () => {
   const mock = mockGithub(), state = validState();
+  state.info.paymentVan = 'KIS (현장 접수)';
+  state.infoEmphasis.paymentVan = true;
   const response = await mock.request('', 'POST', { schemaVersion: 1, state, path: '../index.html', repo: 'another/repo' });
   assert.equal(response.status, 201);
   const result = await response.json();
@@ -65,6 +67,7 @@ test('save creates one Unicode JSON snapshot and reloads exact historical values
   assert.deepEqual(record.state.infoEmphasis, state.infoEmphasis);
   assert.deepEqual(record.state.excludedParts, state.excludedParts);
   assert.equal(record.state.info.installTime, '14:30');
+  assert.equal(record.state.info.paymentVan, state.info.paymentVan);
   assert.deepEqual(record.state.overrides, state.overrides);
   assert.deepEqual(record.state.options, state.options);
   assert.ok(!JSON.stringify(record).includes(env.GITHUB_TOKEN));
